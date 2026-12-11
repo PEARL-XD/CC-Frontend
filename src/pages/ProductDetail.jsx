@@ -18,7 +18,7 @@ const RUPEE = "\u20B9";
 export default function ProductDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { addItem } = useCart();
+  const { addItem, syncing, error: cartError } = useCart();
 
   const [item, setItem] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -120,10 +120,10 @@ export default function ProductDetail() {
   const incrementQuantity = () => setQuantity((current) => Math.min(current + 1, 10));
   const decrementQuantity = () => setQuantity((current) => Math.max(current - 1, 1));
 
-  const handleAddToCart = () => {
-    if (!item || isOutOfStock) return;
+  const handleAddToCart = async () => {
+    if (!item || isOutOfStock || syncing) return;
 
-    addItem({
+    const added = await addItem({
       _id: item._id,
       name: item.name,
       price: unitPrice,
@@ -132,6 +132,8 @@ export default function ProductDetail() {
       img: item.img,
       category: item.category,
     });
+
+    if (!added) return;
 
     setShowToast(true);
     setTimeout(() => {
@@ -400,7 +402,7 @@ export default function ProductDetail() {
                 <button
                   type="button"
                   onClick={handleAddToCart}
-                  disabled={isOutOfStock}
+                  disabled={isOutOfStock || syncing}
                   className={`mt-6 w-full rounded-full py-4 text-lg font-black shadow-lg transition ${
                     isOutOfStock
                       ? "cursor-not-allowed bg-black/10 text-black/35"
@@ -409,6 +411,7 @@ export default function ProductDetail() {
                 >
                   {isOutOfStock ? "Out of Stock" : "Add to Cart"}
                 </button>
+                {cartError && <p role="alert" className="mt-3 text-sm text-red-700">{cartError}</p>}
               </div>
             </section>
           </div>

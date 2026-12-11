@@ -11,8 +11,8 @@ import { Link, useNavigate } from "react-router-dom";
 import axios from "axios";
 import { AuthContext } from "../contexts/AuthContext";
 import { useCart } from "../contexts/CartContext";
-import logo from "../assets/images/logo.png";
-import logoSmall from "../assets/images/smalllogo.png";
+import logo from "../assets/images/logo.webp";
+import logoSmall from "../assets/images/smalllogo.webp";
 
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || "https://localhost:3443";

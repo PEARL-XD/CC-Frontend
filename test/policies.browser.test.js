@@ -35,6 +35,14 @@ async function openPolicy(path, width = 390, auth = "pending") {
   return { context, page, errors };
 }
 
+test("the advertised download landing page renders without waiting for the login server", options, async () => {
+  const { context, page, errors } = await openPolicy('/download');
+  try {
+    await page.getByRole('link', { name: /Continue on web/ }).waitFor({ timeout: 5000 });
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+});
+
 for (const [path, section] of Object.entries(publicPolicyRoutes)) {
   test(`guest reads ${path} while session refresh is unavailable`, options, async () => {
     const { context, page, errors } = await openPolicy(path);

@@ -6,7 +6,7 @@ import {
   ExternalLinkIcon,
   SparklesIcon,
 } from "@heroicons/react/outline";
-import LogoImage from "../assets/images/logo.png";
+import LogoImage from "../assets/images/logo.webp";
 
 const PLAY_STORE_URL =
   "https://play.google.com/store/apps/details?id=com.cleanchops.app";

@@ -10,6 +10,7 @@ import { useCart } from '../contexts/CartContext';
 import { loadCashfree, validateLivePayment, checkoutReference } from '../utils/cashfree';
 import { loadRazorpay, openRazorpay } from '../utils/razorpay';
 import { cashfreePayloadForRetry, checkoutPayload, paymentChoice, paymentMethods, readPendingCheckout, validateCreatedOrder, validateRazorpayOrder } from '../utils/checkout';
+import { cartFeePolicy, cartFeeQuote } from '../utils/cartFees';
 import { reportCheckoutPurchase } from '../utils/googleAds';
 import { packDisplayText } from '../utils/packPricing';
 
@@ -47,7 +48,9 @@ export default function PaymentPage() {
   const cartItems = resumeId ? [] : location.state?.cartItems || currentCart || [];
   const { schedule, silentDelivery = false } = location.state || {};
   const subtotal = cartItems.reduce((sum, item) => sum + Number(item.price) * Number(item.quantity), 0);
-  const displayTotal = payment ? payment.amount / 100 : Math.max(0, subtotal - (coupon?.discountAmount || 0)) + (fees?.packagingFee || 0) + (fees?.platformFee || 0);
+  const quote = cartFeeQuote(fees?.policy, subtotal, coupon?.discountAmount);
+  const displayTotal = payment ? payment.amount / 100 : quote ? quote.totalPaise / 100 :
+    Math.max(0, subtotal - (coupon?.discountAmount || 0)) + (fees?.packagingFee || 0) + (fees?.platformFee || 0);
   const hasTotal = Boolean(payment || (!resumeId && cartItems.length && fees));
   const completed = payment?.orderStatus !== 'CANCELLED' && (payment?.paid || payment?.paymentProvider === 'cod');
   const locked = busy || Boolean(pending) || Boolean(resumeId) || applyingCoupon;
@@ -65,7 +68,7 @@ export default function PaymentPage() {
         if (!data.settings || ![packagingFee, platformFee].every((value) => Number.isFinite(Number(value)) && Number(value) >= 0)) {
           throw new Error('Order charges are unavailable. Please retry.');
         }
-        setFees({ packagingFee: Number(packagingFee), platformFee: Number(platformFee) });
+        setFees({ packagingFee: Number(packagingFee), platformFee: Number(platformFee), policy: cartFeePolicy(data.settings.cartFeePolicy) });
       })
       .catch(() => { if (!controller.signal.aborted) setFeeError('Could not load order charges. Please retry.'); });
     return () => controller.abort();
@@ -157,8 +160,9 @@ export default function PaymentPage() {
             setChoice(selected);
           }
         }
-        const body = selected.provider === 'cashfree'
+        let body = selected.provider === 'cashfree'
           ? { ...payload, requestId: checkoutReference(localStorage, user._id, payload).requestId } : payload;
+        if (quote) body = { ...body, expectedTotalPaise: quote.totalPaise };
         const record = { version: 1, stage: 'creating', choice: selected, payload };
         remember(record);
         try {
@@ -168,6 +172,11 @@ export default function PaymentPage() {
           if (failure.response?.status >= 400 && failure.response.status < 500 && ![408, 409].includes(failure.response.status)) {
             sessionStorage.removeItem(storageKey);
             setPending(null);
+          }
+          if (failure.response?.data?.code === 'CHECKOUT_TOTAL_CHANGED' ||
+              failure.response?.data?.code === 'CART_FEE_REVIEW_REQUIRED') {
+            setFees(null);
+            setFeeRetry((value) => value + 1);
           }
           throw failure;
         }
@@ -250,7 +259,13 @@ export default function PaymentPage() {
     ))}</ul>
     <dl className="mt-5 space-y-2 border-t border-orange-50 pt-4 text-sm">
       <div className="flex justify-between gap-4"><dt>Items subtotal</dt><dd>{money(subtotal)}</dd></div>
-      {fees && <><div className="flex justify-between gap-4"><dt>Packaging fee</dt><dd>{money(fees.packagingFee)}</dd></div><div className="flex justify-between gap-4"><dt>Platform fee</dt><dd>{money(fees.platformFee)}</dd></div></>}
+      {!payment && (quote ? <>
+        {quote.smallCartFee > 0 && <div className="flex justify-between gap-4"><dt>Small cart fee</dt><dd>{money(quote.smallCartFee)}</dd></div>}
+        <div className="flex justify-between gap-4"><dt>Delivery</dt><dd>{quote.deliveryFee ? money(quote.deliveryFee) : 'Free'}</dd></div>
+        {quote.remaining > 0 && <div className="text-sm font-semibold text-green-800">
+          {money(quote.remaining)} short of free delivery after discounts.
+        </div>}
+      </> : fees && <><div className="flex justify-between gap-4"><dt>Packaging fee</dt><dd>{money(fees.packagingFee)}</dd></div><div className="flex justify-between gap-4"><dt>Platform fee</dt><dd>{money(fees.platformFee)}</dd></div></>)}
       {coupon && <div className="flex justify-between gap-4 text-green-700"><dt>Coupon savings</dt><dd>-{money(coupon.discountAmount)}</dd></div>}
       <div className="flex justify-between gap-4 pt-2 font-extrabold"><dt>Total</dt><dd>{!fees && !payment ? 'Loading...' : money(displayTotal)}</dd></div>
     </dl>

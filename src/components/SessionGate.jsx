@@ -7,6 +7,6 @@ export default function SessionGate({ children }) {
   const { loading } = useContext(AuthContext);
   const { pathname } = useLocation();
   // Public policies stay readable even when the session service is offline.
-  if (loading && !isPublicPolicyPath(pathname)) return <div>Loading...</div>;
+  if (loading && pathname.replace(/\/+$/, "") !== "/download" && !isPublicPolicyPath(pathname)) return <div>Loading...</div>;
   return children;
 }

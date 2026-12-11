@@ -8,7 +8,7 @@ import toast, { Toaster } from "react-hot-toast";
 import { useForm } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
 import * as yup from "yup";
-import Logo from "../assets/images/logo.png";
+import Logo from "../assets/images/logo.webp";
 
 // Validation schema with Yup
 const schema = yup.object().shape({

@@ -13,6 +13,7 @@ import { useCart } from "../contexts/CartContext";
 import Navbar from "../components/Navbar";
 import AuthRequired from "../components/AuthRequired";
 import { packDisplayText } from "../utils/packPricing";
+import { cartFeePolicy, cartFeeQuote } from "../utils/cartFees";
 
 const DELIVERY_SLOTS = [
   "Early Morning 5-8 AM",
@@ -22,15 +23,32 @@ const DELIVERY_SLOTS = [
 
 export default function CartPage() {
   const { accessToken, user } = useContext(AuthContext);
-  const { cartItems, removeItem, updateQuantity } = useCart();
+  const { cartItems, removeItem, updateQuantity, syncing, loading: cartLoading, error: cartError, reloadCart } = useCart();
   const navigate = useNavigate();
 
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [selectedSchedule, setSelectedSchedule] = useState(null);
   const [silentDelivery, setSilentDelivery] = useState(false);
+  const [feePolicy, setFeePolicy] = useState(null);
+  const hasItems = cartItems.length > 0;
 
   const scheduleRef = useRef(null);
+
+  useEffect(() => {
+    if (!accessToken || !hasItems) return;
+    const controller = new AbortController();
+    fetch(`${import.meta.env.VITE_API_BASE_URL}/api/storefront`, { signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error('Could not load delivery charges.');
+        return response.json();
+      })
+      .then(({ settings }) => {
+        if (!controller.signal.aborted) setFeePolicy(cartFeePolicy(settings?.cartFeePolicy));
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [accessToken, hasItems]);
 
   useEffect(() => {
     function handleClickOutside(e) {
@@ -66,6 +84,7 @@ export default function CartPage() {
   };
 
   const handleBuyNow = () => {
+    if (syncing || cartLoading || cartError) return;
     const hasLocation = Boolean(
       user?.deliveryLocation?.locationKey ||
       user?.deliveryLocation?.latitude != null ||
@@ -96,19 +115,21 @@ export default function CartPage() {
 
   const handleIncrease = (item) => {
     if (item.quantity >= 10) return;
-    updateQuantity(item._id, item.selectedSize, item.quantity + 1);
+    updateQuantity(item._id, item.selectedSize, item.quantity + 1, item.cutInstruction);
   };
 
   const handleDecrease = (item) => {
-    updateQuantity(item._id, item.selectedSize, item.quantity - 1);
+    updateQuantity(item._id, item.selectedSize, item.quantity - 1, item.cutInstruction);
   };
 
-  const totalPrice = cartItems.reduce(
+  const subtotal = cartItems.reduce(
     (sum, item) => sum + item.price * item.quantity,
     0
   );
 
   const formatCurrency = (amount) => `₹${amount.toFixed(2)}`;
+  const quote = cartFeeQuote(feePolicy, subtotal);
+  const totalPrice = quote ? quote.totalPaise / 100 : subtotal;
 
   const deliverySummary = selectedSchedule
     ? selectedSchedule
@@ -121,6 +142,9 @@ export default function CartPage() {
       <Navbar />
 
       <main className="max-w-5xl mx-auto p-4 md:p-6 pb-52">
+        {cartError && <div role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+          {cartError} <button type="button" onClick={reloadCart} disabled={syncing || cartLoading} className="font-semibold underline">Refresh cart</button>
+        </div>}
         <h1 className="text-2xl md:text-4xl font-extrabold mb-6 md:mb-10 text-gray-900">
           Your Cart
         </h1>
@@ -140,7 +164,7 @@ export default function CartPage() {
             <AnimatePresence initial={false}>
               {cartItems.map((item) => (
                 <motion.article
-                  key={`${item._id}-${item.selectedSize}`}
+                  key={`${item._id}-${item.selectedSize}-${item.cutInstruction || ""}`}
                   layout
                   initial={{ opacity: 0, y: 8 }}
                   animate={{ opacity: 1, y: 0 }}
@@ -225,7 +249,7 @@ export default function CartPage() {
                         </div>
 
                         <button
-                          onClick={() => removeItem(item._id, item.selectedSize)}
+                          onClick={() => removeItem(item._id, item.selectedSize, item.cutInstruction)}
                           className="inline-flex items-center gap-2 text-red-600 hover:bg-red-50 px-2 py-1 rounded-md"
                           aria-label={`Remove ${item.name} from cart`}
                           title="Remove item"
@@ -250,9 +274,21 @@ export default function CartPage() {
                 <div className="text-2xl md:text-3xl font-extrabold text-gray-900">
                   {formatCurrency(totalPrice)}
                 </div>
-                <div className="text-xs text-gray-500 mt-1">
+                {quote ? (
+                  <div className="mt-2 space-y-1 text-sm text-gray-700">
+                    {quote.remaining > 0 && <>
+                      <div>Small cart fee: {formatCurrency(quote.smallCartFee)}</div>
+                      <div>Delivery fee: {formatCurrency(quote.deliveryFee)}</div>
+                    </>}
+                    <div className="font-semibold text-green-800" role="status">
+                      {quote.remaining > 0
+                        ? `Add ${formatCurrency(quote.remaining)} more to unlock free delivery and waive the small cart fee.`
+                        : 'You qualify for free delivery.'}
+                    </div>
+                  </div>
+                ) : <div className="text-xs text-gray-500 mt-1">
                   Taxes and delivery calculated at checkout
-                </div>
+                </div>}
               </div>
               <div className="hidden" aria-hidden="true" />
             </div>
@@ -294,7 +330,7 @@ export default function CartPage() {
 
                   <button
                     onClick={handleBuyNow}
-                    disabled={cartItems.length === 0}
+                    disabled={cartItems.length === 0 || syncing || cartLoading || Boolean(cartError)}
                     className="px-4 py-2 bg-[#ef4444] disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-md font-semibold shadow-sm"
                   >
                     Checkout

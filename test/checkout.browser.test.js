@@ -22,9 +22,11 @@ async function checkout(config = {}) {
   const errors = [];
   let clears = 0;
   let paid = false;
-  let cart = [item];
+  let cart = config.smallCart ? [{ ...item, price: 80, quantity: 1 }] : [item];
+  const amount = config.smallCart ? 11000 : 25900;
   let createAttempts = 0;
-  let quoteAttempts = 0;
+  let feesUnavailable = Boolean(config.feesFail);
+  const pendingCartUpdates = [];
   let latestChoice;
   if (config.legacyReference) await context.addInitScript(({ id, item }) => {
     const payload = { cartItems: [{ _id: item._id, selectedSize: item.selectedSize, quantity: item.quantity }], schedule: null, silentDelivery: false, paymentMethod: 'ONLINE', paymentProvider: 'cashfree', locationKey: 'home' };
@@ -62,10 +64,16 @@ async function checkout(config = {}) {
     if (path === '/refresh-token') return respond({ accessToken: 'fixture-token' });
     if (path === '/me') return respond({ user: { _id: id, name: 'Checkout Tester', role: 'user', phone: '9876543210', deliveryLocation: { locationKey: 'home', serviceable: true } } });
     if (path === '/cart') return respond({ cart });
+    if (path === '/cart/update') {
+      if (config.holdCartUpdates) await new Promise((resolve) => pendingCartUpdates.push(resolve));
+      cart = cart.map((entry) => entry._id === body._id ? { ...entry, quantity: body.quantity } : entry);
+      return respond({ cart });
+    }
     if (path === '/storefront') {
-      quoteAttempts++;
-      if (config.feesFail && quoteAttempts <= 2) return respond({ error: 'Fixture unavailable' }, 503);
-      return respond({ settings: { packagingFee: 5, platformFee: 3 } });
+      if (feesUnavailable) return respond({ error: 'Fixture unavailable' }, 503);
+      return respond({ settings: config.smallCart
+        ? { packagingFee: 0, platformFee: 0, cartFeePolicy: { freeDeliveryThreshold: 149, smallCartFee: 10, deliveryFee: 20 } }
+        : { packagingFee: 5, platformFee: 3 } });
     }
     if (path === '/coupons/validate') return respond({ success: true, coupon: { code: 'SAVE10' }, discountAmount: 10, finalSubtotal: 241 });
     if (path === '/cart/clear') {
@@ -78,7 +86,7 @@ async function checkout(config = {}) {
       createAttempts++;
       latestChoice = body;
       if (config.creationError && createAttempts === 1) return route.abort();
-      if (body.paymentMethod === 'COD') return respond({ success: true, localOrderId: id, amount: 25900, currency: 'INR', paymentMethod: 'COD', requiresPayment: false });
+      if (body.paymentMethod === 'COD') return respond({ success: true, localOrderId: id, amount, currency: 'INR', paymentMethod: 'COD', requiresPayment: false });
       return respond(body.paymentProvider === 'cashfree' ? cashfree() : legacy);
     }
     if (path === `/payments/cashfree/orders/${id}/session`) return respond(cashfree());
@@ -98,11 +106,50 @@ async function checkout(config = {}) {
   await page.goto(`${baseURL}/cart`, { waitUntil: 'domcontentloaded' });
   await page.getByRole('button', { name: 'Decline optional', exact: true }).click();
   await page.getByRole('button', { name: 'Checkout', exact: true }).waitFor();
+  if (config.smallCart) await page.getByText(/Add ₹69\.00 more to unlock free delivery/).waitFor();
   if (config.silent) await page.getByRole('button', { name: 'Silent delivery', exact: true }).click();
   await page.getByRole('button', { name: 'Checkout', exact: true }).click();
   await page.getByRole('heading', { name: 'Payment', exact: true }).waitFor();
-  return { context, page, calls, errors, get clears() { return clears; }, get creates() { return createAttempts; } };
+  return { context, page, calls, errors, recoverCharges() { feesUnavailable = false; }, releaseCartUpdate() { pendingCartUpdates.shift()(); }, get clears() { return clears; }, get creates() { return createAttempts; } };
 }
+
+test('small cart shows both fees before COD and submits the displayed 110 rupees', options, async () => {
+  const f = await checkout({ smallCart: true });
+  try {
+    const mobileSummary = f.page.locator('details').filter({ hasText: 'Order summary (1 item)' });
+    await mobileSummary.locator('summary').click();
+    await mobileSummary.getByText('Small cart fee', { exact: true }).waitFor();
+    await mobileSummary.getByText(/69\.00.*short of free delivery/).waitFor();
+    await f.page.getByRole('radio', { name: /Cash on delivery/i }).check();
+    const submit = f.page.waitForRequest((request) => request.url().endsWith('/orders/create'));
+    await f.page.getByRole('button', { name: /Place .*order.*110\.00/i }).click();
+    assert.equal((await submit).postDataJSON().expectedTotalPaise, 11000);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.context.close(); }
+});
+
+test('rapid cart clicks are all saved and Checkout waits until the final quantity is confirmed', options, async () => {
+  const f = await checkout({ holdCartUpdates: true });
+  try {
+    await f.page.goBack();
+    const increase = f.page.getByRole('button', { name: `Increase quantity for ${item.name}`, exact: true });
+    const firstRequest = f.page.waitForRequest((r) => r.url().endsWith('/cart/update'));
+    await increase.click();
+    await firstRequest;
+    await increase.click();
+    assert.ok(await f.page.getByRole('button', { name: 'Checkout', exact: true }).isDisabled());
+    assert.ok(await f.page.locator('article').getByText('4', { exact: true }).isVisible());
+    const secondRequest = f.page.waitForRequest((r) => r.url().endsWith('/cart/update') && r.postDataJSON().quantity === 4);
+    f.releaseCartUpdate();
+    await secondRequest;
+    assert.ok(await f.page.getByRole('button', { name: 'Checkout', exact: true }).isDisabled());
+    f.releaseCartUpdate();
+    await f.page.getByRole('button', { name: 'Checkout', exact: true }).click();
+    await f.page.getByRole('heading', { name: 'Payment', exact: true }).waitFor();
+    assert.deepEqual(f.calls.filter((c) => c.path === '/cart/update').map((c) => c.body.quantity), [3, 4]);
+    assert.deepEqual(f.errors, []);
+  } finally { await f.context.close(); }
+});
 
 for (const [title, method] of [['UPI', 'upi'], ['Credit or debit card', 'card'], ['Net banking', 'netbanking'], ['More payment options', 'all']]) {
   test(`${title}: selecting only selects, one Continue opens Cashfree and verifies payment`, options, async () => {
@@ -259,6 +306,7 @@ test('charges load before Continue, and a quote failure can be retried without c
   try {
     await f.page.getByRole('button', { name: 'Retry charges', exact: true }).waitFor();
     assert.ok(await f.page.getByRole('button', { name: /Continue securely/ }).isDisabled());
+    f.recoverCharges();
     await f.page.getByRole('button', { name: 'Retry charges', exact: true }).click();
     await f.page.getByRole('button', { name: 'Continue securely | Rs 259.00', exact: true }).waitFor();
     assert.equal(f.creates, 0);

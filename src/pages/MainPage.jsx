@@ -1,10 +1,10 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowRightIcon } from "@heroicons/react/outline";
-import { getCategoryMeta, sortSectionsByPriority } from "../utils/categoryMeta";
+import { getCategoryMeta } from "../utils/categoryMeta";
 import StorefrontBanner from "../components/StorefrontBanner";
-
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
+import useCatalogue from "../hooks/useCatalogue";
+import "../storefront.css";
 
 const FAQ_GROUPS = [
   {
@@ -183,68 +183,8 @@ const FAQ_GROUPS = [
 
 export default function MainPage() {
   const navigate = useNavigate();
-  const [sections, setSections] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const { sections, loading, error, banner, retry } = useCatalogue();
   const [openFaqGroup, setOpenFaqGroup] = useState("ordering");
-  const [banner, setBanner] = useState({
-    enabled: false,
-    title: "",
-    message: "",
-    tone: "info",
-  });
-
-  useEffect(() => {
-    let mounted = true;
-
-    async function loadHome() {
-      try {
-        const [itemsRes, storefrontRes] = await Promise.allSettled([
-          fetch(`${API_BASE_URL}/api/items`),
-          fetch(`${API_BASE_URL}/api/storefront`),
-        ]);
-
-        if (!mounted) return;
-
-        if (itemsRes.status === "fulfilled") {
-          const data = await itemsRes.value.json();
-          const mapped = Array.isArray(data) ? data : [];
-          setSections(sortSectionsByPriority(mapped));
-        } else {
-          console.error("Failed to load items:", itemsRes.reason);
-        }
-
-        if (storefrontRes.status === "fulfilled") {
-          const data = await storefrontRes.value.json();
-          const settings = data?.settings;
-          if (settings && typeof settings === "object") {
-            setBanner({
-              enabled: settings.bannerEnabled === true,
-              title: String(settings.bannerTitle || ""),
-              message: String(settings.bannerMessage || ""),
-              tone: String(settings.bannerTone || "info"),
-            });
-          } else {
-            setBanner({
-              enabled: false,
-              title: "",
-              message: "",
-              tone: "info",
-            });
-          }
-        }
-      } catch (err) {
-        console.error("Failed to load homepage:", err);
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    }
-
-    loadHome();
-
-    return () => {
-      mounted = false;
-    };
-  }, []);
 
   const categoryTiles = useMemo(() => {
     return sections.map((section) => {
@@ -258,24 +198,24 @@ export default function MainPage() {
   }, [sections]);
 
   return (
-    <div className="min-h-[calc(100vh-64px)] bg-[linear-gradient(180deg,#fffaf6_0%,#fff3e8_100%)] pb-12">
+    <div className="cc-storefront min-h-[calc(100vh-64px)] pb-12">
       <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
-        <section className="overflow-hidden rounded-[32px] border border-white/70 bg-white/84 p-5 shadow-[0_24px_70px_rgba(0,0,0,0.08)] backdrop-blur-xl sm:p-8">
+        <section className="py-2 sm:py-5">
           <div className="max-w-3xl">
-            <div className="inline-flex items-center rounded-full border border-[#E53935]/12 bg-[#E53935]/8 px-4 py-2 text-[10px] font-extrabold uppercase tracking-[0.3em] text-[#7f1d1d] sm:text-[11px]">
-              Choose a category
+            <div className="cc-eyebrow">
+              The CleanChops kitchen
             </div>
 
-            <h1 className="mt-5 text-3xl font-black leading-[0.98] tracking-tight text-[#141414] sm:text-5xl lg:text-6xl">
-              Pick your menu,
-              <span className="block text-[#E53935]">
-                then open the section you want.
+            <h1 className="cc-storefront-heading mt-3 text-3xl leading-tight sm:text-5xl">
+              Good food starts
+              <span className="text-[#c92f2d]">
+                {" "}with good choices.
               </span>
             </h1>
 
-            <p className="mt-4 max-w-2xl text-sm leading-7 text-black/68 sm:text-lg sm:leading-8">
-              Each category is grouped by the backend, so cooked, uncooked, and
-              ready-to-eat items stay organized as your menu grows.
+            <p className="mt-3 max-w-xl text-sm leading-6 text-[#766a63] sm:text-base">
+              Find your favourite cuts, something ready to cook, or a meal to enjoy.
+              Your next meal starts here.
             </p>
           </div>
         </section>
@@ -290,7 +230,12 @@ export default function MainPage() {
       />
 
       <div className="mx-auto max-w-7xl px-4 py-5 sm:px-6 lg:px-8">
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {error && <div role="alert" className="mb-4 rounded-2xl border border-[#eee3dc] bg-white p-5">
+          <p>{error}</p>
+          <button type="button" onClick={retry} className="mt-3 min-h-11 rounded-xl bg-[#c92f2d] px-5 py-3 font-bold text-white">Try again</button>
+        </div>}
+        {!loading && !error && categoryTiles.length === 0 && <p className="rounded-2xl border border-[#eee3dc] bg-white p-5">The menu is being updated. Please check back soon.</p>}
+        <div className="grid items-start gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {(loading ? Array.from({ length: 3 }) : categoryTiles).map(
             (section, index) => {
               if (loading) {
@@ -390,73 +335,23 @@ export default function MainPage() {
 }
 
 function CategoryTile({ title, count, meta, onClick }) {
-  const image = meta.image;
+  const [failed, setFailed] = useState(false);
   const [start, mid, end] = meta.fallback;
 
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="group relative overflow-hidden rounded-[28px] border border-black/8 bg-white text-left shadow-[0_16px_40px_rgba(0,0,0,0.08)] transition-transform hover:-translate-y-1 hover:shadow-[0_20px_50px_rgba(0,0,0,0.12)]"
-    >
-      <div className="relative h-[230px] overflow-hidden sm:h-[260px]">
-        {image ? (
-          <img
-            src={image}
-            alt={meta.label}
-            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-          />
-        ) : (
-          <div
-            className="flex h-full w-full items-end p-5"
-            style={{
-              background: `radial-gradient(circle at top left, ${meta.tint}, transparent 45%), linear-gradient(135deg, ${start} 0%, ${mid} 55%, ${end} 100%)`,
-            }}
-          >
-            <div className="max-w-[210px]">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-black/45">
-                Coming soon
-              </p>
-              <h3 className="mt-2 text-3xl font-black leading-[0.95] text-[#111]">
-                {meta.label}
-              </h3>
-            </div>
-          </div>
-        )}
-
-        <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(0,0,0,0.02)_0%,rgba(0,0,0,0.14)_100%)]" />
-
-        <div className="absolute left-4 top-4 rounded-full bg-white/90 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.24em] text-[#111] shadow-sm">
-          {count} item{count === 1 ? "" : "s"}
+    <button type="button" onClick={onClick} className="cc-category-tile group">
+      <div className="cc-category-tile-image" style={{ background: `linear-gradient(135deg, ${start}, ${mid}, ${end})` }}>
+        {meta.image && !failed ? (
+          <img src={meta.image} alt={meta.label} decoding="async" onError={() => setFailed(true)} />
+        ) : <span className="cc-storefront-heading text-3xl">{meta.label}</span>}
+        <span className="cc-category-tile-count">{count} item{count === 1 ? "" : "s"}</span>
+      </div>
+      <div className="flex items-center justify-between gap-3 p-4">
+        <div className="min-w-0">
+          <h2 className="cc-storefront-heading text-2xl">{title}</h2>
+          <p className="mt-1 text-sm leading-6 text-[#766a63]">{meta.summary}</p>
         </div>
-
-        <div className="absolute inset-x-0 bottom-0 p-4 sm:p-5">
-          <div className="rounded-[22px] border border-white/25 bg-black/28 p-4 text-white backdrop-blur-md">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.26em] text-white/65 sm:text-[11px]">
-              {meta.label}
-            </p>
-            <div className="mt-2 flex items-end justify-between gap-3">
-              <div>
-                <h2 className="text-2xl font-black leading-none sm:text-3xl">
-                  {title}
-                </h2>
-                <p className="mt-2 text-sm leading-6 text-white/78">
-                  {meta.summary}
-                </p>
-              </div>
-              <span
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-[#E53935] shadow-lg"
-                aria-hidden="true"
-              >
-                <ArrowRightIcon className="h-5 w-5" />
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div className="absolute right-4 top-4 rounded-full bg-black/20 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.22em] text-white backdrop-blur-md">
-          Open
-        </div>
+        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-[#ead8ce] text-[#c92f2d]" aria-hidden="true"><ArrowRightIcon className="h-5 w-5" /></span>
       </div>
     </button>
   );

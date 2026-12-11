@@ -1,5 +1,5 @@
-import rawImage from "../assets/images/raw.png";
-import cookedImage from "../assets/images/cooked.png";
+import rawImage from "../assets/images/raw.webp";
+import cookedImage from "../assets/images/cooked.webp";
 
 const CATEGORY_PRIORITY = ["uncooked", "cooked", "ready-to-cook", "ready-to-eat"];
 
@@ -32,7 +32,7 @@ const CATEGORY_META = {
   "ready-to-cook": {
     label: "Ready to Cook",
     slug: "ready-to-cook",
-    summary: "Freshly grouped from the backend menu.",
+    summary: "Less prep. More flavour. Ready for your kitchen.",
     accent: "#0f766e",
     tint: "rgba(15, 118, 110, 0.14)",
     image: "https://storage.googleapis.com/cccooked/banners/ready%20to%20cook.png",
@@ -79,7 +79,7 @@ export function getCategoryMeta(value) {
   return {
     label: prettifyCategory(value) || "Category",
     slug,
-    summary: "Freshly grouped from the backend menu.",
+    summary: "Find something delicious for your next meal.",
     accent: "#E53935",
     tint: "rgba(229, 57, 53, 0.12)",
     image: null,
